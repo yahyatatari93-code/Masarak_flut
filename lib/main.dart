@@ -164,11 +164,15 @@ void onStartBackground(ServiceInstance service) async {
 
     String? role = prefs.getString('role');
     String? studentId = prefs.getString('studentId');
+    String? myBusId = prefs.getString('busId');
     
-    // 🌟 معالجة ذكية للـ ID لمنع فشل المطابقة بين السيرفر والهاتف
     String? incomingId = data['studentId']?.toString();
+    String? incomingBusId = data['busId']?.toString();
 
-    if (role == 'parent' && (incomingId == null || incomingId == 'null' || incomingId.isEmpty || incomingId == studentId)) {
+    bool isMyBus = (incomingBusId == null || incomingBusId.isEmpty || incomingBusId == myBusId);
+    bool isForMe = (incomingId == null || incomingId == 'null' || incomingId.isEmpty || incomingId == studentId);
+
+    if (role == 'parent' && isMyBus && isForMe) {
       String type = data['type'];
       String msg = data['msg'];
       String title = 'تحديث من الحافلة';
@@ -830,7 +834,9 @@ class _DriverDashboardState extends State<DriverDashboard> {
         setState(() => isConnected = true);
       }
     });
-    socket.onDisconnect((_) => setState(() => isConnected = false));
+    socket.onDisconnect((_) {
+  if (mounted) setState(() => isConnected = false);
+});
   }
 
   void _sendNotification(String type, String msg, String? studentId) {
@@ -1074,8 +1080,10 @@ void _changeDriverPassword() {
         canEndTrip = calculateDistance(currentPos, schoolLocation) <= 300;
       } else {
         canEndTrip = busStudents.isEmpty ||
-            busStudents.every(
-                (s) => s['status'] == 'boarded' || s['status'] == 'absent');
+            busStudents.every((s) =>
+                s['status'] == 'boarded' ||
+                s['status'] == 'dropped_off' ||
+                s['status'] == 'absent');
       }
     }
 
@@ -1428,7 +1436,8 @@ void _changeDriverPassword() {
   style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
   onPressed: () {
     Navigator.pop(ctx);
-    setState(() => st['status'] = 'boarded');
+    String newStatus = isMorningTrip ? 'boarded' : 'dropped_off';
+    setState(() => st['status'] = newStatus);
     _sendNotification(
         isMorningTrip ? 'student_boarded' : 'student_dropped_off',
         isMorningTrip ? 'صعد ${st['name']} إلى الحافلة بنجاح.' : 'نزل ${st['name']} بسلام.',
@@ -1439,7 +1448,7 @@ void _changeDriverPassword() {
     http.put(
       Uri.parse('$serverUrl/api/students/${st['id']}'),
       headers: {'Content-Type': 'application/json'},
-      body: json.encode({'status': 'boarded'}),
+      body: json.encode({'status': newStatus}),
     );
   }, // 🌟 هذا هو القوس الذي كان مفقوداً
   child: const Text('نعم، تأكيد', style: TextStyle(color: Colors.white)),
@@ -1631,8 +1640,12 @@ class _ParentDashboardState extends State<ParentDashboard> {
       'reconnectionAttempts': 99999,
     });
     socket.connect();
-    socket.onConnect((_) => setState(() => isConnected = true));
-    socket.onDisconnect((_) => setState(() => isConnected = false));
+    socket.onConnect((_) {
+  if (mounted) setState(() => isConnected = true);
+});
+socket.onDisconnect((_) {
+  if (mounted) setState(() => isConnected = false);
+});
 
     // 🌟 1. استقبال حركة الباص وتحديث العدادات محلياً (بدون إنترنت إضافي)
     socket.on('locationUpdated', (data) {
@@ -1678,9 +1691,14 @@ class _ParentDashboardState extends State<ParentDashboard> {
     // 🌟 2. استقبال إشعارات المشرف وتحديث التايم لاين والمسار بذكاء
     socket.on('busNotification', (data) {
       String myId = (widget.studentData['id'] ?? widget.studentData['_id'] ?? '').toString();
+      String myBusId = (widget.studentData['busId'] ?? '').toString();
       String incomingStudentId = (data['studentId'] ?? '').toString();
+      String incomingBusId = (data['busId'] ?? '').toString();
 
-      if (incomingStudentId.isEmpty || incomingStudentId == 'null' || incomingStudentId == myId) {
+      bool isMyBus = (incomingBusId.isEmpty || incomingBusId == myBusId);
+      bool isForMe = (incomingStudentId.isEmpty || incomingStudentId == 'null' || incomingStudentId == myId);
+
+      if (isMyBus && isForMe) {
         _showNotification(data['msg'], data['type']);
         
         if (mounted) {
